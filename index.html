@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>霓虹闪避 Neon Dodge</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #050505;
+            font-family: 'Courier New', Courier, monospace;
+            touch-action: none; /* 禁止默认触摸行为 */
+        }
+        canvas {
+            display: block;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+        }
+        .title {
+            color: #0ff;
+            font-size: 40px;
+            font-weight: bold;
+            text-shadow: 0 0 10px #0ff;
+            margin-bottom: 20px;
+        }
+        .score {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff;
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 0 0 5px #fff;
+        }
+        .message {
+            color: #f0f;
+            font-size: 20px;
+            margin-top: 10px;
+            text-shadow: 0 0 8px #f0f;
+            animation: pulse 1.5s infinite;
+        }
+        #start-btn, #restart-btn {
+            pointer-events: auto;
+            background: transparent;
+            border: 2px solid #0ff;
+            color: #0ff;
+            padding: 15px 40px;
+            font-size: 20px;
+            cursor: pointer;
+            border-radius: 30px;
+            box-shadow: 0 0 10px #0ff;
+            transition: all 0.2s;
+        }
+        #start-btn:active, #restart-btn:active {
+            background: #0ff;
+            color: #000;
+        }
+        @keyframes pulse {
+            0% { opacity: 0.6; }
+            50% { opacity: 1; }
+            100% { opacity: 0.6; }
+        }
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div id="start-screen">
+            <div class="title">NEON DODGE</div>
+            <button id="start-btn">开始游戏</button>
+            <div class="message">左右拖动躲避障碍</div>
+        </div>
+        <div id="game-over-screen" class="hidden">
+            <div class="title" style="color: #f00; text-shadow: 0 0 10px #f00;">GAME OVER</div>
+            <div class="message" style="color: #fff; margin-bottom: 20px;">得分: <span id="final-score">0</span></div>
+            <button id="restart-btn">再试一次</button>
+        </div>
+        <div class="score" id="score-display">0</div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // UI Elements
+        const startScreen = document.getElementById('start-screen');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const scoreDisplay = document.getElementById('score-display');
+        const finalScoreSpan = document.getElementById('final-score');
+        const startBtn = document.getElementById('start-btn');
+        const restartBtn = document.getElementById('restart-btn');
+
+        // Game State
+        let gameRunning = false;
+        let score = 0;
+        let frameCount = 0;
+        let difficultyMultiplier = 1;
+
+        // Resize handling
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Player
+        const player = {
+            x: canvas.width / 2,
+            y: canvas.height - 100,
+            radius: 15,
+            color: '#0ff',
+            trail: []
+        };
+
+        // Entities
+        let enemies = [];
+        let particles = [];
+
+        // Input Handling
+        let isTouching = false;
+        let targetX = canvas.width / 2;
+
+        function handleInput(x) {
+            targetX = x;
+            // Clamp inside screen
+            if (targetX < player.radius) targetX = player.radius;
+            if (targetX > canvas.width - player.radius) targetX = canvas.width - player.radius;
+        }
+
+        // Touch Events
+        window.addEventListener('touchstart', (e) => {
+            if(!gameRunning) return;
+            isTouching = true;
+            handleInput(e.touches[0].clientX);
+        });
+        window.addEventListener('touchmove', (e) => {
+            if(!gameRunning) return;
+            e.preventDefault(); // Prevent scrolling
+            handleInput(e.touches[0].clientX);
+        });
+        window.addEventListener('touchend', () => isTouching = false);
+
+        // Mouse Events (For PC testing)
+        window.addEventListener('mousemove', (e) => {
+            if(!gameRunning) return;
+            handleInput(e.clientX);
+        });
+
+        class Enemy {
+            constructor() {
+                this.w = Math.random() * 40 + 20;
+                this.h = 20;
+                this.x = Math.random() * (canvas.width - this.w);
+                this.y = -50;
+                this.speed = (Math.random() * 3 + 4) * difficultyMultiplier;
+                this.color = '#f0f';
+            }
+
+            update() {
+                this.y += this.speed;
+            }
+
+            draw() {
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = this.color;
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y, this.w, this.h);
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color, speed) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.size = Math.random() * 2;
+                this.speed = speed;
+            }
+            update() {
+                this.y += this.speed;
+                if (this.y > canvas.height) this.y = 0;
+            }
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y, this.size, this.size);
+            }
+        }
+
+        // Initialize Background Particles
+        for(let i=0; i<50; i++) {
+            particles.push(new Particle(
+                Math.random() * canvas.width,
+                Math.random() * canvas.height,
+                'rgba(255, 255, 255, 0.3)',
+                Math.random() * 2 + 1
+            ));
+        }
+
+        function spawnEnemy() {
+            // Spawn rate increases with score
+            let rate = 40 - Math.floor(score / 50);
+            if (rate < 15) rate = 15;
+
+            if (frameCount % rate === 0) {
+                enemies.push(new Enemy());
+            }
+        }
+
+        function checkCollisions() {
+            enemies.forEach(enemy => {
+                // Simple AABB vs Point collision logic (slightly forgiving)
+                if (
+                    player.x + player.radius > enemy.x &&
+                    player.x - player.radius < enemy.x + enemy.w &&
+                    player.y + player.radius > enemy.y &&
+                    player.y - player.radius < enemy.y + enemy.h
+                ) {
+                    gameOver();
+                }
+            });
+        }
+
+        function update() {
+            if (!gameRunning) return;
+
+            // Move player towards target (smooth movement)
+            player.x += (targetX - player.x) * 0.2;
+
+            // Player Trail
+            if (frameCount % 3 === 0) {
+                player.trail.push({x: player.x, y: player.y, alpha: 1.0});
+            }
+            player.trail.forEach(t => t.alpha -= 0.05);
+            player.trail = player.trail.filter(t => t.alpha > 0);
+
+            // Update Background
+            particles.forEach(p => p.update());
+
+            // Enemies
+            spawnEnemy();
+            enemies.forEach((enemy, index) => {
+                enemy.update();
+                if (enemy.y > canvas.height) {
+                    enemies.splice(index, 1);
+                    score += 10;
+                    scoreDisplay.innerText = score;
+                    // Increase difficulty slowly
+                    difficultyMultiplier = 1 + (score / 2000);
+                }
+            });
+
+            checkCollisions();
+            frameCount++;
+        }
+
+        function draw() {
+            // Clear screen with trail effect
+            ctx.fillStyle = 'rgba(5, 5, 5, 0.3)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Background
+            particles.forEach(p => p.draw());
+
+            if (gameRunning) {
+                // Draw Trail
+                player.trail.forEach(t => {
+                    ctx.beginPath();
+                    ctx.arc(t.x, t.y, player.radius * 0.8, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(0, 255, 255, ${t.alpha})`;
+                    ctx.fill();
+                });
+
+                // Draw Player
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = player.color;
+                ctx.beginPath();
+                ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+                ctx.fillStyle = player.color;
+                ctx.fill();
+                ctx.shadowBlur = 0;
+
+                // Draw Enemies
+                enemies.forEach(e => e.draw());
+            }
+
+            requestAnimationFrame(() => {
+                update();
+                draw();
+            });
+        }
+
+        function startGame() {
+            score = 0;
+            frameCount = 0;
+            difficultyMultiplier = 1;
+            enemies = [];
+            player.trail = [];
+            scoreDisplay.innerText = "0";
+            
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            scoreDisplay.classList.remove('hidden');
+            
+            player.x = canvas.width / 2;
+            targetX = player.x;
+            
+            gameRunning = true;
+        }
+
+        function gameOver() {
+            gameRunning = false;
+            finalScoreSpan.innerText = score;
+            gameOverScreen.classList.remove('hidden');
+            scoreDisplay.classList.add('hidden');
+        }
+
+        startBtn.addEventListener('click', startGame);
+        restartBtn.addEventListener('click', startGame);
+
+        // Start Loop
+        draw();
+
+    </script>
+</body>
+</html>
